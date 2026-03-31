@@ -11,7 +11,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math/big"
+	"strconv"
 )
+
+var errNoOther = errors.New("other should not be nil")
 
 // Kind describes the kinds of hash.
 type Kind int
@@ -29,6 +33,59 @@ type ExtImageHash struct {
 	bits int
 }
 
+// ImageMultiHash is an image hash containing a list of individual hashes for segments of the image.
+type ImageMultiHash struct {
+	segmentHashes []*ExtImageHash
+}
+
+// NewImageMultiHash creates a new ImageMultiHash.
+func NewImageMultiHash(hashes []*ExtImageHash) *ImageMultiHash {
+	return &ImageMultiHash{segmentHashes: hashes}
+}
+
+// GetSegmentHashes returns the segment hashes.
+func (h *ImageMultiHash) GetSegmentHashes() []*ExtImageHash {
+	return h.segmentHashes
+}
+
+// Distance method returns the distance between two multi-hashes.
+func (h *ImageMultiHash) Distance(other *ImageMultiHash) (int, int, error) {
+	if other == nil {
+		return -1, -1, errNoOther
+	}
+
+	if len(h.segmentHashes) == 0 || len(other.segmentHashes) == 0 {
+		return -1, -1, errors.New("ImageMultiHash cannot be empty")
+	}
+
+	hammingCutoff := len(h.segmentHashes[0].GetHash()) * 64 * 25 / 100
+
+	matches := 0
+	sumDistance := 0
+
+	for _, segHash := range h.segmentHashes {
+		lowestDistance := -1
+		for _, otherSegHash := range other.segmentHashes {
+			if segHash.GetKind() != otherSegHash.GetKind() {
+				continue
+			}
+			dist, err := segHash.Distance(otherSegHash)
+			if err != nil {
+				continue
+			}
+			if lowestDistance == -1 || dist < lowestDistance {
+				lowestDistance = dist
+			}
+		}
+		if lowestDistance != -1 && lowestDistance <= hammingCutoff {
+			matches++
+			sumDistance += lowestDistance
+		}
+	}
+
+	return matches, sumDistance, nil
+}
+
 const (
 	// Unknown is a enum value of the unknown hash.
 	Unknown Kind = iota
@@ -40,6 +97,10 @@ const (
 	DHash
 	// WHash is a enum value of the wavelet hash.
 	WHash
+	// CHash is a enum value of the color hash.
+	CHash
+	// CropHash is a enum value of the crop-resistant hash.
+	CropHash
 )
 
 // NewImageHash function creates a new image hash.
@@ -54,6 +115,9 @@ func (h *ImageHash) Bits() int {
 
 // Distance method returns a distance between two hashes.
 func (h *ImageHash) Distance(other *ImageHash) (int, error) {
+	if other == nil {
+		return -1, errNoOther
+	}
 	if h.GetKind() != other.GetKind() {
 		return -1, errors.New("Image hashes's kind should be identical")
 	}
@@ -131,6 +195,10 @@ func ImageHashFromString(s string) (*ImageHash, error) {
 		kind = DHash
 	case "w":
 		kind = WHash
+	case "c":
+		kind = CHash
+	case "r":
+		kind = CropHash
 	}
 	return NewImageHash(hash, kind), nil
 }
@@ -147,6 +215,10 @@ func (h *ImageHash) ToString() string {
 		kindStr = "d"
 	case WHash:
 		kindStr = "w"
+	case CHash:
+		kindStr = "c"
+	case CropHash:
+		kindStr = "r"
 	}
 	return fmt.Sprintf(strFmt, kindStr, h.hash)
 }
@@ -265,12 +337,20 @@ func ExtImageHashFromString(s string) (*ExtImageHash, error) {
 		kind = DHash
 	case "w":
 		kind = WHash
+	case "c":
+		kind = CHash
+	case "r":
+		kind = CropHash
 	}
 	return NewExtImageHash(hash, kind, len(hash)*64), nil
 }
 
 // ToString returns a hex representation of big hash
 func (h *ExtImageHash) ToString() string {
+	if h.kind == CHash {
+		return h.colorHashToString()
+	}
+
 	var hexBytes []byte
 	for _, hash := range h.hash {
 		hashBytes := make([]byte, 8)
@@ -289,6 +369,55 @@ func (h *ExtImageHash) ToString() string {
 		kindStr = "d"
 	case WHash:
 		kindStr = "w"
+	case CHash:
+		kindStr = "c"
+	case CropHash:
+		kindStr = "r"
 	}
 	return fmt.Sprintf(extStrFmt, kindStr, hexStr)
+}
+
+// colorHashToString formats color hash to match Python imagehash output
+func (h *ExtImageHash) colorHashToString() string {
+	if len(h.hash) == 0 {
+		return "c:"
+	}
+
+	bitLen := h.bits
+	if bitLen == 0 {
+		bitLen = len(h.hash) * 64
+	}
+
+	var binaryStr []byte
+	binaryStr = make([]byte, bitLen)
+
+	for i := 0; i < bitLen; i++ {
+		hashIndex := i / 64
+		bitOffset := 63 - (i % 64)
+
+		if hashIndex >= len(h.hash) {
+			binaryStr[i] = '0'
+			continue
+		}
+
+		if (h.hash[hashIndex]>>uint(bitOffset))&1 == 1 {
+			binaryStr[i] = '1'
+		} else {
+			binaryStr[i] = '0'
+		}
+	}
+
+	hexDigits := (bitLen + 3) / 4
+
+	var hexStr string
+	if bitLen <= 64 {
+		intVal, _ := strconv.ParseUint(string(binaryStr), 2, 64)
+		hexStr = fmt.Sprintf("%0*x", hexDigits, intVal)
+	} else {
+		intVal := new(big.Int)
+		intVal.SetString(string(binaryStr), 2)
+		hexStr = fmt.Sprintf("%0*x", hexDigits, intVal)
+	}
+
+	return fmt.Sprintf("c:%s", hexStr)
 }

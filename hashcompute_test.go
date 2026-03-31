@@ -143,6 +143,34 @@ func TestNilHashCompute(t *testing.T) {
 	}
 }
 
+func TestExtendHashCompute(t *testing.T) {
+	file, err := os.Open("_examples/sample1.jpg")
+	if err != nil {
+		t.Errorf("%s", err)
+	}
+	defer file.Close()
+	img, err := jpeg.Decode(file)
+	if err != nil {
+		t.Errorf("%s", err)
+	}
+
+	hash, err := ExtPerceptionHash(img, 0, 8)
+	if err == nil {
+		t.Errorf("Error should be got.")
+	}
+	if hash != nil {
+		t.Errorf("Nil hash should be got. but got %v", hash)
+	}
+
+	hash, err = ExtPerceptionHash(img, 16, 2)
+	if err != nil {
+		t.Errorf("%s", err)
+	}
+	if hash == nil {
+		t.Errorf("Hash should be got.")
+	}
+}
+
 func TestNilExtendHashCompute(t *testing.T) {
 	hash, err := ExtAverageHash(nil, 8, 8)
 	if err == nil {
@@ -424,7 +452,7 @@ func BenchmarkAverageHash(b *testing.B) {
 	}
 }
 
-func BenchmarkDiffrenceHash(b *testing.B) {
+func BenchmarkDifferenceHash(b *testing.B) {
 	file1, err := os.Open("_examples/sample3.jpg")
 	if err != nil {
 		b.Errorf("%s", err)
@@ -454,6 +482,104 @@ func BenchmarkWaveletHash(b *testing.B) {
 	}
 	for i := 0; i < b.N; i++ {
 		_, err := ExtWaveletHash(img1, 8, 8)
+		if err != nil {
+			b.Errorf("%s", err)
+		}
+	}
+}
+
+func TestColorHash(t *testing.T) {
+	file1, err := os.Open("_examples/sample1.jpg")
+	if err != nil {
+		t.Errorf("%s", err)
+	}
+	defer file1.Close()
+
+	img1, err := jpeg.Decode(file1)
+	if err != nil {
+		t.Errorf("%s", err)
+	}
+
+	hash, err := ColorHash(img1, 3)
+	if err != nil {
+		t.Errorf("ColorHash failed: %s", err)
+	}
+
+	if hash.Bits() != 42 {
+		t.Errorf("Expected 42 bits, got %d", hash.Bits())
+	}
+
+	hash2, err := ColorHash(img1, 3)
+	if err != nil {
+		t.Errorf("ColorHash failed: %s", err)
+	}
+
+	distance, err := hash.Distance(hash2)
+	if err != nil {
+		t.Errorf("Distance failed: %s", err)
+	}
+
+	if distance != 0 {
+		t.Errorf("Expected distance 0, got %d", distance)
+	}
+
+	t.Logf("ColorHash: %s, bits: %d", hash.ToString(), hash.Bits())
+}
+
+func TestCropResistantHash(t *testing.T) {
+	file1, err := os.Open("_examples/sample1.jpg")
+	if err != nil {
+		t.Errorf("%s", err)
+	}
+	defer file1.Close()
+
+	img1, err := jpeg.Decode(file1)
+	if err != nil {
+		t.Errorf("%s", err)
+	}
+
+	hash, err := CropResistantHash(img1, nil, 0, 0, 0)
+	if err != nil {
+		t.Errorf("CropResistantHash failed: %s", err)
+	}
+
+	if len(hash.GetSegmentHashes()) == 0 {
+		t.Errorf("Expected at least one segment hash")
+	}
+
+	t.Logf("CropResistantHash: %d segments", len(hash.GetSegmentHashes()))
+}
+
+func BenchmarkColorHash(b *testing.B) {
+	file1, err := os.Open("_examples/sample3.jpg")
+	if err != nil {
+		b.Errorf("%s", err)
+	}
+	defer file1.Close()
+	img1, err := jpeg.Decode(file1)
+	if err != nil {
+		b.Errorf("%s", err)
+	}
+	for i := 0; i < b.N; i++ {
+		_, err := ColorHash(img1, 3)
+		if err != nil {
+			b.Errorf("%s", err)
+		}
+	}
+}
+
+func BenchmarkCropResistantHash(b *testing.B) {
+	file1, err := os.Open("_examples/sample3.jpg")
+	if err != nil {
+		b.Errorf("%s", err)
+	}
+	defer file1.Close()
+	img1, err := jpeg.Decode(file1)
+	if err != nil {
+		b.Errorf("%s", err)
+	}
+	for i := 0; i < b.N; i++ {
+		_, err := CropResistantHash(img1, nil, 0, 0, 0)
 		if err != nil {
 			b.Errorf("%s", err)
 		}
